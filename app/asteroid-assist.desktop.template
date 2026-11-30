@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Categories=Applications;
+Exec=asteroid-assist
+Icon=ios-mic
+X-Asteroid-Center-Color=#1B6E8C
+X-Asteroid-Outer-Color=#04141C
