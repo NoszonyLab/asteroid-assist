@@ -6,7 +6,8 @@ ConditionUser=!root
 [Service]
 Type=dbus
 BusName=org.asteroidos.Assist
-# What the app needs that it starts.
+# What the app needs that it starts; the launcher does the same for its own.
+Environment=QT_WAYLAND_DISABLE_WINDOWDECORATION=1
 EnvironmentFile=-/var/lib/environment/mapplauncherd/asteroid-qt6.conf
 ExecStart=/usr/bin/assistd
 Restart=on-failure
