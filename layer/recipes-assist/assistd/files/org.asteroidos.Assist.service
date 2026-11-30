@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.asteroidos.Assist
+Exec=/usr/bin/assistd
+SystemdService=assistd.service

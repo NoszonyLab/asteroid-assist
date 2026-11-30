@@ -1,0 +1,13 @@
+[Unit]
+Description=Home Assistant Assist
+After=pulseaudio.service
+ConditionUser=!root
+
+[Service]
+Type=dbus
+BusName=org.asteroidos.Assist
+# What the app needs that it starts.
+EnvironmentFile=-/var/lib/environment/mapplauncherd/asteroid-qt6.conf
+ExecStart=/usr/bin/assistd
+Restart=on-failure
+RestartSec=5
