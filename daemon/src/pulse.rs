@@ -3,9 +3,14 @@
 //! Every recording and every answer has a connection of its own, in a thread of
 //! its own that looks at its stop every few milliseconds: PulseAudio may start
 //! again, or hang, at any time.
+//!
+//! The volume and the mute are those that `module-stream-restore` keeps for the role
+//! of the stream, on a bus of PulseAudio's own. Both may be missing.
 
 use std::{
     cell::Cell,
+    io::ErrorKind,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc,
@@ -20,11 +25,13 @@ use libpulse_binding::{
     def::{BufferAttr, Retval},
     mainloop::standard::Mainloop,
     operation::State as OperationState,
+    proplist::{Proplist, properties::MEDIA_ROLE},
     sample::{Format, Spec},
     stream::{FlagSet, PeekResult, SeekMode, State as StreamState, Stream},
     time::MicroSeconds,
 };
 use tokio::sync::mpsc;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 use crate::audio::{self, Player, Recorder, Recording, Sink};
 
@@ -32,6 +39,11 @@ const CONNECT: Duration = Duration::from_secs(3);
 const ASK: Duration = Duration::from_millis(800);
 /// What PulseAudio plays to when there is nothing to play to.
 const NOBODY: &str = "auto_null";
+/// The role with a volume of its own, where there is one. Else the sound is like any other.
+const ROLE: &str = "x-assistant";
+const OTHERS: &str = "x-maemo";
+const RESTORE: &str = "org.PulseAudio.Ext.StreamRestore1";
+const RESTORE_PATH: &str = "/org/pulseaudio/stream_restore1";
 /// How often the stop is looked at.
 const STEP: MicroSeconds = MicroSeconds(20_000);
 /// How much of the microphone comes at once.
@@ -41,6 +53,31 @@ const PIECE: u32 = audio::BYTES_PER_SECOND as u32 / 50;
 pub struct Pulse {
     /// Another one than that of the user.
     pub server: Option<String>,
+    /// The socket of another one's bus.
+    pub bus: Option<PathBuf>,
+}
+
+impl Pulse {
+    fn bus(&self) -> Option<PathBuf> {
+        self.bus.clone().or_else(|| {
+            Some(
+                std::env::var_os("PULSE_RUNTIME_PATH")
+                    .map(PathBuf::from)
+                    .or_else(|| {
+                        Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("pulse"))
+                    })?
+                    .join("dbus-socket"),
+            )
+        })
+    }
+
+    /// What is kept for our stream, if anything is.
+    fn kept(&self, end: Instant) -> anyhow::Result<Option<Kept>> {
+        match self.bus() {
+            Some(bus) => kept(&bus, end),
+            None => Ok(None),
+        }
+    }
 }
 
 /// Closes the microphone when it is dropped.
@@ -73,7 +110,10 @@ impl Recorder for Pulse {
 
 impl Player for Pulse {
     fn muted(&self) -> bool {
-        match muted(self.server.as_deref()) {
+        let end = Instant::now() + ASK;
+        let asked = muted(self.server.as_deref(), end)
+            .and_then(|muted| Ok(muted || self.kept(end)?.is_some_and(|kept| kept.muted)));
+        match asked {
             Ok(muted) => muted,
             Err(error) => {
                 // What cannot be asked cannot be played to either.
@@ -84,8 +124,17 @@ impl Player for Pulse {
     }
 
     fn open(&self, rate: u32, channels: u8, stop: &AtomicBool) -> anyhow::Result<Box<dyn Sink>> {
+        let role = match self.kept(Instant::now() + ASK) {
+            Ok(Some(kept)) if kept.role == ROLE => Some(ROLE),
+            Ok(_) => None,
+            Err(error) => {
+                log::warn!("volume: {error:#}");
+                None
+            }
+        };
         Ok(Box::new(Speaker::open(
             self.server.as_deref(),
+            role,
             rate,
             channels,
             stop,
@@ -240,9 +289,8 @@ fn names(connection: &mut Connection, end: Instant, stop: &AtomicBool) -> anyhow
     found.take().context("PulseAudio does not say")
 }
 
-fn muted(server: Option<&str>) -> anyhow::Result<bool> {
+fn muted(server: Option<&str>, end: Instant) -> anyhow::Result<bool> {
     let late = Arc::new(AtomicBool::new(false));
-    let end = Instant::now() + ASK;
     let mut connection = Connection::open(server, end, &late)?;
     let sink = names(&mut connection, end, &late)?
         .sink
@@ -266,6 +314,80 @@ fn muted(server: Option<&str>) -> anyhow::Result<bool> {
     found.take().context("PulseAudio does not say")
 }
 
+struct Kept {
+    role: &'static str,
+    muted: bool,
+}
+
+fn kept(bus: &Path, end: Instant) -> anyhow::Result<Option<Kept>> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let asking = async {
+                for role in [ROLE, OTHERS] {
+                    if let Some(muted) = entry_muted(bus, role).await? {
+                        return Ok(Some(Kept { role, muted }));
+                    }
+                }
+                Ok(None)
+            };
+            tokio::time::timeout(end.saturating_duration_since(Instant::now()), asking)
+                .await
+                .context("PulseAudio does not answer on its bus")?
+        })
+}
+
+/// Whether the entry of a role is muted, or at nothing. `None` without one.
+async fn entry_muted(bus: &Path, role: &str) -> anyhow::Result<Option<bool>> {
+    let stream = match tokio::net::UnixStream::connect(bus).await {
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::NotFound | ErrorKind::ConnectionRefused
+            ) =>
+        {
+            return Ok(None);
+        }
+        stream => stream?,
+    };
+    let connection = zbus::connection::Builder::unix_stream(stream)
+        .p2p()
+        .build()
+        .await?;
+    let reply = connection
+        .call_method(
+            None::<&str>,
+            RESTORE_PATH,
+            Some(RESTORE),
+            "GetEntryByName",
+            &format!("sink-input-by-media-role:{role}"),
+        )
+        .await;
+    let path = match reply {
+        // Neither the module nor the entry has to be there.
+        Err(zbus::Error::MethodError(..)) => return Ok(None),
+        reply => reply?.body().deserialize::<OwnedObjectPath>()?,
+    };
+    let get = async |property: &str| {
+        connection
+            .call_method(
+                None::<&str>,
+                &path,
+                Some("org.freedesktop.DBus.Properties"),
+                "Get",
+                &(format!("{RESTORE}.RestoreEntry"), property),
+            )
+            .await
+    };
+    let mute = get("Mute").await?.body().deserialize::<OwnedValue>()?;
+    let volume = get("Volume").await?.body().deserialize::<OwnedValue>()?;
+    // Of the channels, with their positions. None is as it was.
+    let volume = Vec::<(u32, u32)>::try_from(volume)?;
+    let nothing = !volume.is_empty() && volume.iter().all(|(_, volume)| *volume == 0);
+    Ok(Some(bool::try_from(mute)? || nothing))
+}
+
 struct Speaker {
     // Dropped before the connection it lives in.
     stream: Stream,
@@ -275,6 +397,7 @@ struct Speaker {
 impl Speaker {
     fn open(
         server: Option<&str>,
+        role: Option<&str>,
         rate: u32,
         channels: u8,
         stop: &AtomicBool,
@@ -288,8 +411,20 @@ impl Speaker {
         if !spec.is_valid() {
             bail!("not a format to play");
         }
-        let mut stream =
-            Stream::new(&mut connection.context, "Assist", &spec, None).context("no stream")?;
+        let mut properties = Proplist::new().context("no properties")?;
+        if let Some(role) = role {
+            properties
+                .set_str(MEDIA_ROLE, role)
+                .map_err(|()| anyhow::anyhow!("no role"))?;
+        }
+        let mut stream = Stream::new_with_proplist(
+            &mut connection.context,
+            "Assist",
+            &spec,
+            None,
+            &mut properties,
+        )
+        .context("no stream")?;
         let second = rate * u32::from(channels) * 2;
         let buffer = BufferAttr {
             maxlength: u32::MAX,

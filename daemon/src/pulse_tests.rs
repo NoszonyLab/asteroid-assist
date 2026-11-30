@@ -71,6 +71,7 @@ impl Server {
     fn pulse(&self) -> Pulse {
         Pulse {
             server: Some(format!("unix:{}", self.socket.display())),
+            bus: Some(self.home.join("dbus-socket")),
         }
     }
 
@@ -182,6 +183,7 @@ fn a_monitor_is_no_microphone() {
 fn no_server_ends_the_recording() {
     let pulse = Pulse {
         server: Some("unix:/nonexistent/socket".into()),
+        bus: Some("/nonexistent/bus".into()),
     };
     let mut recording = pulse.start().unwrap();
     assert!(ended(&mut recording, Duration::from_secs(2)));
@@ -302,6 +304,100 @@ fn muted_is_the_sink_muted_or_at_nothing() {
     assert!(pulse.muted());
     server.pactl(&["set-sink-volume", "out", "100%"]);
     assert!(!pulse.muted());
+}
+
+/// One that keeps volumes for roles, at these levels in dB.
+fn roles(levels: &[(&str, &str)]) -> Server {
+    let table = directory();
+    std::fs::create_dir_all(&table).unwrap();
+    let table = table.join("table");
+    let lines = levels
+        .iter()
+        .map(|(role, level)| format!("sink-input-by-media-role:{role} {level}\n"));
+    std::fs::write(&table, lines.collect::<String>()).unwrap();
+    Server::start(&[
+        "module-dbus-protocol",
+        &format!(
+            "module-stream-restore restore_muted=yes fallback_table={}",
+            table.display()
+        ),
+        SINK,
+    ])
+}
+
+/// The entries are those of streams: what a stream is set to is kept.
+fn keep(server: &Server, role: &str, command: &str, value: &str) {
+    let mut player = Command::new("pacat")
+        .env("HOME", &server.home)
+        .arg(format!("--server=unix:{}", server.socket.display()))
+        .arg(format!("--property=media.role={role}"))
+        .arg("/dev/zero")
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    sleep(Duration::from_millis(500));
+    let inputs = server.pactl(&["list", "short", "sink-inputs"]);
+    let index = inputs.split_whitespace().next().unwrap().to_owned();
+    server.pactl(&[command, &index, value]);
+    sleep(Duration::from_millis(200));
+    player.kill().unwrap();
+    player.wait().unwrap();
+    sleep(Duration::from_millis(200));
+}
+
+#[test]
+fn muted_is_what_is_kept_for_the_role() {
+    let server = roles(&[("x-maemo", "-20000"), ("x-assistant", "-6")]);
+    let pulse = server.pulse();
+    assert!(!pulse.muted(), "the others are no matter");
+    keep(&server, "x-assistant", "set-sink-input-mute", "1");
+    assert!(pulse.muted());
+    keep(&server, "x-assistant", "set-sink-input-mute", "0");
+    assert!(!pulse.muted());
+    keep(&server, "x-assistant", "set-sink-input-volume", "0");
+    assert!(pulse.muted());
+    keep(&server, "x-assistant", "set-sink-input-volume", "50%");
+    assert!(!pulse.muted());
+    server.pactl(&["set-sink-mute", "out", "1"]);
+    assert!(pulse.muted(), "the sink still is");
+}
+
+#[test]
+fn muted_is_that_of_the_others_without_a_role() {
+    assert!(roles(&[("x-maemo", "-20000")]).pulse().muted());
+    assert!(!roles(&[("x-maemo", "-6")]).pulse().muted());
+    assert!(!roles(&[]).pulse().muted());
+    let server = Server::start(&["module-dbus-protocol", SINK]);
+    assert!(!server.pulse().muted(), "nothing is kept");
+}
+
+#[test]
+fn a_bus_that_hangs_is_muted() {
+    let server = watch();
+    let listener = std::os::unix::net::UnixListener::bind(server.home.join("dbus-socket")).unwrap();
+    let before = Instant::now();
+    assert!(server.pulse().muted());
+    assert!(before.elapsed() < Duration::from_secs(1));
+    drop(listener);
+    assert!(!server.pulse().muted(), "nobody is there");
+}
+
+#[test]
+fn it_plays_with_its_role_where_there_is_one() {
+    for (levels, role) in [
+        (vec![("x-assistant", "-6"), ("x-maemo", "0")], true),
+        (vec![("x-maemo", "0")], false),
+    ] {
+        let server = roles(&levels);
+        let mut sink = server.pulse().open(44_100, 1, &GO).unwrap();
+        sink.write(&vec![1000; 44_100], &GO).unwrap();
+        let inputs = server.pactl(&["list", "sink-inputs"]);
+        assert_eq!(
+            inputs.contains("media.role = \"x-assistant\""),
+            role,
+            "{inputs}"
+        );
+    }
 }
 
 #[test]
