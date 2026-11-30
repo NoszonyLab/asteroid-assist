@@ -14,6 +14,7 @@ Item {
         width: Dims.w(84)
         //% "home.example.org"
         previewText: qsTrId("id-address")
+        inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
         Component.onCompleted: forceActiveFocus()
     }
 

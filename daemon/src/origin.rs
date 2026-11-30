@@ -13,22 +13,25 @@ pub struct Origin {
 
 impl Origin {
     /// What a user types or a network announces: `home.example`,
-    /// `https://home.example:8443/`.
+    /// `https://home.example:8443/`. Keyboards put capitals at the start and
+    /// spaces around dots; neither means anything here.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
         let rest = match text.split_once("://") {
-            Some((scheme, rest)) if scheme.eq_ignore_ascii_case("https") => rest,
+            Some((scheme, rest)) if scheme.trim().eq_ignore_ascii_case("https") => rest,
             Some(_) => return None,
             None => text,
         };
+        let rest = rest.trim();
         Self::authority(rest.strip_suffix('/').unwrap_or(rest))
     }
 
     fn authority(text: &str) -> Option<Self> {
         let (host, port) = match text.rsplit_once(':') {
-            Some((host, port)) => (host, port.parse().ok().filter(|port| *port != 0)?),
+            Some((host, port)) => (host, port.trim().parse().ok().filter(|port| *port != 0)?),
             None => (text, 443),
         };
+        let host = host.split('.').map(str::trim).collect::<Vec<_>>().join(".");
         let label = |label: &str| {
             !label.is_empty()
                 && label.len() <= 63
@@ -100,6 +103,23 @@ mod tests {
             name("https://home.example:8443").as_deref(),
             Some("https://home.example:8443")
         );
+        for typed in [
+            "HTTPS://Home.Example",
+            "Https://HOME.EXAMPLE/",
+            "https:// home.example",
+            "https ://home.example",
+            "home. example",
+            "Home .Example ",
+            " home . example / ",
+            "\thome.example\n",
+            "home.example: 443",
+        ] {
+            assert_eq!(
+                name(typed).as_deref(),
+                Some("https://home.example"),
+                "{typed:?}"
+            );
+        }
         for wrong in [
             "",
             "http://home.example",
@@ -109,6 +129,12 @@ mod tests {
             "home.example:0",
             "home.example:99999",
             "home..example",
+            "home. .example",
+            "home example.org",
+            "home.exa mple",
+            "home.example/ path",
+            "home.example:84 43",
+            "h ttps://home.example",
             "home.example\r\nX: y",
             "https://",
             "ftp://home.example",
