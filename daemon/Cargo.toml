@@ -1,0 +1,43 @@
+[package]
+name = "assistd"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+repository = "https://github.com/NoszonyLab/asteroid-assist"
+license = "GPL-3.0-or-later"
+description = "Home Assistant Assist for AsteroidOS watches"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+bytes = "1"
+env_logger = { version = "0.11", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+getrandom = "0.3"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+libc = "0.2"
+libpulse-binding = { version = "2", default-features = false }
+log = "0.4"
+mdns-sd = { version = "0.22", default-features = false, features = ["async"] }
+qrcodegen = "1"
+# rustls with ring keeps OpenSSL out; ca-certificates is in the image.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+symphonia = { version = "0.5", default-features = false, features = ["mp3"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "signal", "net", "io-util", "process"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
