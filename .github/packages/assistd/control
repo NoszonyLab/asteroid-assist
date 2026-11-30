@@ -1,0 +1,10 @@
+Package: assistd
+Version: @VERSION@
+Description: Home Assistant Assist daemon for AsteroidOS
+Section: base
+Priority: optional
+Maintainer: NoszonyLab <https://github.com/NoszonyLab>
+License: GPL-3.0-or-later
+Architecture: armv7vehf-neon
+Homepage: https://github.com/NoszonyLab/asteroid-assist
+Depends: ca-certificates, libc6 (>= 2.42), libgcc1, libpulse

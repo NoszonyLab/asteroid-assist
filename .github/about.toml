@@ -1,0 +1,27 @@
+# Licenses of the crates in assistd; another one stops the build
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+targets = ["armv7-unknown-linux-gnueabihf"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+[assistd]
+accepted = ["GPL-3.0-or-later"]
+
+# It has its license in the source only
+[qrcodegen.clarify]
+license = "MIT"
+
+[[qrcodegen.clarify.files]]
+path = "src/lib.rs"
+checksum = "ec78de39adb12358153abdc136b7fca652bedaf20b7837dff5391167578ac21f"
+start = "Copyright (c)"
+end = " */"

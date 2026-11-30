@@ -13,6 +13,6 @@ SPDX-License-Identifier: `GPL-3.0-or-later`
 ## Third-party components
 
 - The build files of `app/` follow those of [asteroid-music](https://github.com/AsteroidOS/asteroid-music) by the AsteroidOS project, licensed under the GNU General Public License, version 3 or later.
-- The daemon is built with Rust crates, listed in `daemon/Cargo.lock`, each under its own license. They are fetched at build time.
+- The daemon is built with Rust crates, listed in `daemon/Cargo.lock`, each under its own license. They are fetched at build time. The license texts are in the package, in `/usr/share/licenses/assistd`.
 
 Home Assistant is a trademark of its owners. This project is not affiliated with or endorsed by them.
